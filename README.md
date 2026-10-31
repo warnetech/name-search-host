@@ -1,1 +1,1 @@
-# name-search-host
+# I am inside my Cloudflare Worker project directory (name-search-host). I have set up a Hono backend with a D1 SQLite schema (entities and connections) to store names, phone numbers, and emails, and return their relational connectors. Please write a single-file Tailwind CSS client UI in public/index.html featuring a search bar, a results viewer showing connected nodes, and an input form to add new entities and links. Then update the wrangler configuration and guide me through running local migrations and deploying to Cloudflare.
