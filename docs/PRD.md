@@ -6,6 +6,7 @@
 | **Date** | 2026-10-31 |
 | **Repo** | `warnetech/name-search-host` |
 | **Source** | *Cloudflare Worker Entity Search Host: Complete Blueprint* (PDF) + `README.md` |
+| **Locale defaults** | Australia: phone region `AU` (+61), `en-AU`, DD/MM/YYYY, `Australia/Sydney` time zone, D1 in Oceania (`oc`) |
 
 ---
 
@@ -35,10 +36,10 @@ Primary user: the owner, often on mobile (works from Termux and a phone browser)
 
 | # | As the owner, I want to… | Phase |
 |---|---|---|
-| U1 | type a fragment ("555-01", "jsmith@", "Smith") and see matches | 1 |
+| U1 | type a fragment ("0412 3", "jsmith@", "Smith") and see matches | 1 |
 | U2 | see every entity directly linked to a match, with the relation type | 1 |
 | U3 | add an entity and link it to existing ones in one form | 1 |
-| U4 | avoid duplicates when the same phone is entered as "(555) 010-1234" and "+15550101234" | 1 |
+| U4 | avoid duplicates when the same phone is entered as "0412 345 678" and "+61412345678" | 1 |
 | U5 | browse an interactive graph and expand nodes 2–3 hops out | 2 |
 | U6 | edit, delete, and tag entities, and record *where* I learned a fact (source) | 2 |
 | U7 | bulk import from CSV/vCard and export to CSV/JSON/GraphML | 2 |
@@ -69,7 +70,7 @@ You asked for a survey before building. The finding: **there's no off-the-shelf 
 |---|---|---|
 | HTTP routing on Workers | **Hono** | Already in the blueprint. Tiny, first-class on Workers, has `hono/validator` and a JWT/Access helper. |
 | Input validation | **Zod** (+ `@hono/zod-validator`) | Type-safe request bodies. Replaces the blueprint's unchecked `c.req.json()`. |
-| Phone normalization | **libphonenumber-js** | Google's phone metadata in JS. Parses to E.164 (`+15550101234`), validates, and gives country and line type. This alone fixes most duplicates (U4). |
+| Phone normalization | **libphonenumber-js** | Google's phone metadata in JS. Parses to E.164 (`+61412345678`), with default region `AU` so local numbers like `0412 345 678` or `(02) 9876 5432` resolve to +61, validates, and gives country and line type. This alone fixes most duplicates (U4). |
 | Email normalization | Small custom function | Lowercase, trim, optional Gmail dot/`+tag` folding. No dependency needed. |
 | Full-text / partial search | **D1 + SQLite FTS5** (trigram tokenizer) | D1 supports FTS5 virtual tables ([D1 product page](https://www.cloudflare.com/en-ca/developer-platform/d1/), [community notes](https://zenn.dev/cybozu_frontend/articles/cloudflare-d1-fts)). The trigram tokenizer gives fast substring search, which replaces `LIKE '%q%'` table scans. Caveat: D1 *export* doesn't support virtual tables, so we rebuild FTS after restore. |
 | Multi-hop traversal | **SQLite recursive CTEs** in D1 | 2–3-hop expansion in one query with a depth cap. No graph DB needed at this scale. |
@@ -94,7 +95,7 @@ The blueprint is a solid starting point. I found **8 issues** to fix in Phase 1,
 | B3 | No authentication | **All PII is public** to anyone with the URL | Cloudflare Access + JWT check in the Worker |
 | B4 | Migration starts with `DROP TABLE` | Re-running it **wipes all data** | Remove the drops; use forward-only migrations |
 | B5 | Search query binds every match ID twice in `IN (…)` | D1 caps bound parameters per query (100), so broad searches crash | `LIMIT` results; pass IDs as one JSON param with `json_each(?)` |
-| B6 | No normalization and no uniqueness | "(555) 010-1234" and "+1 555 010 1234" become two entities | `value_normalized` column + `UNIQUE(type, value_normalized)` |
+| B6 | No normalization and no uniqueness | "0412 345 678" and "+61 412 345 678" become two entities | `value_normalized` column + `UNIQUE(type, value_normalized)` |
 | B7 | Entity + links inserted in separate awaits, links not validated | Partial writes and dangling links | `db.batch([...])` (atomic), check target IDs exist |
 | B8 | `PRAGMA foreign_keys` assumptions, no `updated_at`, no source field | Weak data hygiene | D1 enforces FKs by default. Add `updated_at` and `source` |
 
@@ -108,7 +109,8 @@ The blueprint is a solid starting point. I found **8 issues** to fix in Phase 1,
 **Outcome:** a private URL where you can add records, link them, and search, from your phone.
 
 **Scope**
-1. Project scaffold: `wrangler.toml` (D1 binding + `[assets]`), `package.json`, `tsconfig`, Hono app.
+1. Project scaffold: `wrangler.toml` (D1 binding + `[assets]` + `[vars]` locale defaults), `package.json`, `tsconfig`, Hono app. Create D1 with `--location=oc` (Oceania) so data sits close to you.
+   - Locale defaults: `DEFAULT_PHONE_REGION=AU`, `LOCALE=en-AU`, `TIMEZONE=Australia/Sydney`. Timestamps stored in UTC and displayed in DD/MM/YYYY, Sydney time.
 2. Migration `0001_init.sql` (no drops):
    - `entities(id, type CHECK IN ('name','phone','email'), value, value_normalized, metadata JSON, source, created_at, updated_at)` with `UNIQUE(type, value_normalized)`
    - `connections(id, source_id, target_id, relation_type, source, created_at)` with `UNIQUE(source_id, target_id, relation_type)` and FKs `ON DELETE CASCADE`
@@ -118,7 +120,7 @@ The blueprint is a solid starting point. I found **8 issues** to fix in Phase 1,
    - `POST /api/entity` creates an entity with optional `linksTo[]`. Atomic. If the entity already exists, returns the existing ID (upsert) instead of a duplicate.
    - `POST /api/connection` links two existing entities
    - `DELETE /api/entity/:id`, `DELETE /api/connection/:id`
-4. Normalization: phone via `libphonenumber-js` (default region configurable, e.g. `US`), email lowercase/trim, name casefold/whitespace-collapse.
+4. Normalization: phone via `libphonenumber-js` (default region `AU`, configurable through a `DEFAULT_PHONE_REGION` var; numbers starting with `+` keep their own country), email lowercase/trim, name casefold/whitespace-collapse.
 5. UI (`public/index.html`, Tailwind CDN, dark theme, phone-first):
    - Search bar with results: entity cards with type badges, and links shown as `A —relation→ B`
    - Tap an entity to pivot the search to it (cheap "graph walking" without a graph view)
@@ -128,8 +130,8 @@ The blueprint is a solid starting point. I found **8 issues** to fix in Phase 1,
 7. Seed script with ~20 fake demo records; README deploy guide (create D1, apply migrations, deploy, set up Access).
 
 **Acceptance criteria**
-- AC1: Adding `(555) 010-1234` then `+1 555-010-1234` gives **one** phone entity.
-- AC2: Searching `010` finds the phone; its linked name and email show with relation labels.
+- AC1: Adding `0412 345 678` then `+61 412-345-678` gives **one** phone entity, stored as `+61412345678`.
+- AC2: Searching `0412 345` (or `412345`) finds the phone; its linked name and email show with relation labels.
 - AC3: A name value of `<script>alert(1)</script>` renders as text.
 - AC4: An unauthenticated `curl` to `/api/search` returns 401/403 (or is blocked by Access).
 - AC5: A search that matches 500 entities returns 50 results without error.
@@ -139,7 +141,7 @@ The blueprint is a solid starting point. I found **8 issues** to fix in Phase 1,
 - FTS5 trigram index (`entities_fts`) with triggers that keep it in sync. Ranked substring search across all types.
 - `GET /api/graph/:id?depth=1..3` using a recursive CTE with a node cap (e.g. 300).
 - **Cytoscape.js graph view**: tap to expand, color by type, filter by relation, focus/hide nodes.
-- More entity types: `username`, `address`, `domain`, `organization`, `note`. Free-form `tags`.
+- More entity types: `username`, `address` (Australian format: street, suburb, state, postcode), `domain`, `organization` (optional ABN/ACN), `note`. Free-form `tags`.
 - Provenance: every entity and link carries `source` + `observed_at`, shown in the UI ("where did I learn this?").
 - Edit-in-place, a relation-type picklist (aligned with FtM: `owns`, `uses`, `alias_of`, `associate_of`, `family_of`, `employed_by`, `communicates_with`).
 - CSV / vCard import (preview + dedupe on import); CSV / JSON / **GraphML** export (opens in Gephi, yEd, Maltego).
@@ -208,8 +210,10 @@ CREATE INDEX idx_conn_target ON connections(target_id);
 This app stores personal data about third parties, so these are **requirements, not nice-to-haves**:
 - **R1 Private by default:** Cloudflare Access on every route (UI, API, MCP). No public endpoints.
 - **R2 Lawful sourcing:** data is entered by you or imported from sources you have the right to use. No automated scraping of people-search sites, social networks, or breach dumps (ToS violations and legal exposure).
-- **R3 Not for eligibility decisions:** don't use the tool for employment, tenant, credit, or insurance screening. In the US that would bring it under the FCRA.
-- **R4 Data subject rights:** hard delete for an entity and its links (GDPR/CCPA-style erasure), and full export.
+- **R3 Australian Privacy Act 1988 / Australian Privacy Principles (APPs):** follow the APPs even if a small-business exemption might apply: collect only what you need (APP 3), keep it secure (APP 11), keep it accurate (APP 10). If the data is ever breached, the Notifiable Data Breaches scheme may apply.
+- **R3a Not for eligibility decisions:** don't use the tool for employment, tenancy, credit, or insurance screening (credit reporting falls under Part IIIA of the Privacy Act).
+- **R4 Access and correction:** hard delete for an entity and its links, edit/correct (APP 12/13), and full export.
+- **R4a Data residency:** D1 created with location hint `oc` (Oceania). Note: a location hint only places the primary; it isn't a legal residency guarantee.
 - **R5 Provenance and audit** (Phase 2): every fact records its source; every write is logged.
 - **R6 Secrets:** no API keys in the repo; use `wrangler secret`.
 
@@ -227,15 +231,15 @@ This app stores personal data about third parties, so these are **requirements, 
 | `LIKE '%q%'` slows past ~50k rows | FTS5 trigram in Phase 2 |
 | D1 limits (bound params, row/response size) | Result caps, `json_each`, pagination |
 | Scope creep toward a scraping/OSINT collector | Non-goal; §9 R2; import-only path |
+| Location hint isn't a residency guarantee | Acceptable for personal use; revisit if storing data for clients |
 | Data loss | D1 Time Travel (point-in-time restore) + periodic JSON export |
 
 ## 12. Open questions for you
-1. **Default phone region:** US (`+1`)? Others?
-2. **Users:** just you, or a few teammates (Access allow-list)?
-3. **Domain:** a `*.workers.dev` URL, or a custom domain you own (Access works best on a custom domain/zone)?
-4. **Existing data:** do you have a CSV/contacts file to import? If so, pull CSV import into Phase 1.
-5. **Graph view:** OK to wait until Phase 2, or do you want a basic graph in the quick win?
-6. **Relation types:** is the FtM-style list in Phase 2 good, or do you have your own vocabulary?
+1. **Users:** just you, or a few teammates (Access allow-list)?
+2. **Domain:** a `*.workers.dev` URL, or a custom domain you own (Access works best on a custom domain/zone)?
+3. **Existing data:** do you have a CSV/contacts file to import? If so, pull CSV import into Phase 1.
+4. **Graph view:** OK to wait until Phase 2, or do you want a basic graph in the quick win?
+5. **Relation types:** is the FtM-style list in Phase 2 good, or do you have your own vocabulary?
 
 ---
 
