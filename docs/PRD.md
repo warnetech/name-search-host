@@ -6,6 +6,9 @@
 | **Date** | 2026-10-31 |
 | **Repo** | `warnetech/name-search-host` |
 | **Source** | *Cloudflare Worker Entity Search Host: Complete Blueprint* (PDF) + `README.md` |
+| **First dataset** | Telstra payphone register, 2024-25 Q1 (`payphone_register.xlsx`, 14,290 payphones across all states and territories) |
+| **Access model** | Public read for anyone with the link, on your own domain. Writes are owner-only |
+| **Phase 1 build** | Being built in a separate Claude project; this PRD is the spec it follows |
 | **Locale defaults** | Australia: phone region `AU` (+61), `en-AU`, DD/MM/YYYY, `Australia/Sydney` time zone, D1 in Oceania (`oc`) |
 
 ---
@@ -16,12 +19,14 @@ A private, self-hosted tool to **record people-related identifiers (names, phone
 
 Think of it as a personal, lightweight "Maltego/Aleph for your own data": you put records in, and it finds connections for you. It does **not** scrape or buy data about people. That boundary keeps v1 simple and legally safe (see §9).
 
+**First real dataset:** the Telstra payphone register (§6A). It's public infrastructure data, so it can be served publicly, and it gives the graph real links from day one: payphone → phone number, payphone → nearest payphone, and payphones that share a number.
+
 ## 2. Goals and non-goals
 
 **Goals**
 - G1. Add an entity (name/phone/email) in under 10 seconds from a phone browser.
-- G2. Search by partial value and see matching entities plus their direct links, in under 300 ms.
-- G3. Keep it private: nobody but the owner can reach the app or the data.
+- G2. Search by partial value (number, cabinet ID, street, suburb, postcode) and see matching entities plus their direct links, in under 300 ms.
+- G3. **Public read, protected write:** anyone with the link can search and browse; only the owner can add, edit, delete, or import.
 - G4. Free to run on Cloudflare's free tier at personal scale (≤ 100k entities).
 - G5. Grow in phases: graph view, smart matching, an MCP server for Claude, and imports.
 
@@ -30,13 +35,25 @@ Think of it as a personal, lightweight "Maltego/Aleph for your own data": you pu
 - Multi-tenant SaaS, billing, public sign-up.
 - Real-time collaboration.
 
+## 2A. Decisions from review (31/10/2026)
+
+| # | Question | Decision | Effect on the plan |
+|---|---|---|---|
+| 1 | Default region | **Australia** | AU phone parsing, en-AU, Sydney time, Oceania D1 (done) |
+| 2 | Who can use it | **Anyone with the link**, served by Cloudflare | Read routes are public. Write routes (`POST`/`PUT`/`DELETE`, `/admin`, import) sit behind Cloudflare Access on a path-scoped app. Rate-limit the API (§9) |
+| 3 | Domain | **Your own domain** | Worker custom domain (e.g. `payphones.<yourdomain>`); Access and WAF rate limiting attach to that zone |
+| 4 | Existing data | **Payphone register spreadsheet** | Import moves into Phase 1 (§6A). New entity type `payphone`; search covers addresses |
+| 5 | Who builds Phase 1 | **A separate Claude project** | This PRD is the spec it follows; §6A and the changed acceptance criteria are what it needs to pick up |
+
 ## 3. Users and core use cases
 
 Primary user: the owner, often on mobile (works from Termux and a phone browser).
 
 | # | As the owner, I want to… | Phase |
 |---|---|---|
-| U1 | type a fragment ("0412 3", "jsmith@", "Smith") and see matches | 1 |
+| U1 | type a fragment ("0889 81", "08898157X2", "Cavenagh St", "Darwin", "0800") and see matches | 1 |
+| U1a | as a visitor with the link, search and browse payphones without logging in | 1 |
+| U1b | from a payphone, see its number, its address and map link, its nearest payphone, and any other payphone sharing its number | 1 |
 | U2 | see every entity directly linked to a match, with the relation type | 1 |
 | U3 | add an entity and link it to existing ones in one form | 1 |
 | U4 | avoid duplicates when the same phone is entered as "0412 345 678" and "+61412345678" | 1 |
@@ -115,7 +132,7 @@ The blueprint is a solid starting point. I found **8 issues** to fix in Phase 1,
    - `entities(id, type CHECK IN ('name','phone','email'), value, value_normalized, metadata JSON, source, created_at, updated_at)` with `UNIQUE(type, value_normalized)`
    - `connections(id, source_id, target_id, relation_type, source, created_at)` with `UNIQUE(source_id, target_id, relation_type)` and FKs `ON DELETE CASCADE`
 3. API (Zod-validated):
-   - `GET /api/search?q=` returns matches (normalized query against `value_normalized`, `LIKE`, `LIMIT 50`) plus 1-hop connections and neighbor entities
+   - `GET /api/search?q=` returns matches (normalized query against `value_normalized` and `search_text`, `LIKE`, `LIMIT 50`) plus 1-hop connections and neighbor entities. Public.
    - `GET /api/entity/:id` returns the entity and its 1-hop neighbors
    - `POST /api/entity` creates an entity with optional `linksTo[]`. Atomic. If the entity already exists, returns the existing ID (upsert) instead of a duplicate.
    - `POST /api/connection` links two existing entities
@@ -126,20 +143,27 @@ The blueprint is a solid starting point. I found **8 issues** to fix in Phase 1,
    - Tap an entity to pivot the search to it (cheap "graph walking" without a graph view)
    - "Add entity" form: type, value, optional notes, and link-to-existing (pick from search) with relation
    - All rendering XSS-safe
-6. Security: Cloudflare Access app on the Worker's domain, plus JWT verification middleware (reject if header missing/invalid).
-7. Seed script with ~20 fake demo records; README deploy guide (create D1, apply migrations, deploy, set up Access).
+6. Security: **public read, protected write.** `GET /`, `GET /api/search`, `GET /api/entity/:id` are public. All write routes and `/admin` are behind a path-scoped Cloudflare Access app, and the Worker also verifies the Access JWT on every write (defence in depth). Rate-limit `/api/*` with a Cloudflare WAF rate-limiting rule. Write forms only show once you're logged in.
+6a. Custom domain: bind the Worker to `payphones.<yourdomain>` (or similar) via `routes`/`custom_domain` in `wrangler.toml`.
+6b. **Payphone register import** (§6A).
+7. README deploy guide: create D1, apply migrations, run the payphone import, deploy, attach the custom domain, set up the Access app for write paths and the rate-limit rule.
+8. Payphone card in the UI: cabinet ID, number (shown as `08 8981 4684`, tap to call), formatted address, state, postcode, badges (TTY, Remote Indigenous Community, wireless), "Open in Maps" link from lat/long, nearest payphone with distance, and other payphones sharing the number.
 
 **Acceptance criteria**
 - AC1: Adding `0412 345 678` then `+61 412-345-678` gives **one** phone entity, stored as `+61412345678`.
 - AC2: Searching `0412 345` (or `412345`) finds the phone; its linked name and email show with relation labels.
 - AC3: A name value of `<script>alert(1)</script>` renders as text.
-- AC4: An unauthenticated `curl` to `/api/search` returns 401/403 (or is blocked by Access).
+- AC4: An unauthenticated `curl` to `GET /api/search` **succeeds**; an unauthenticated `POST /api/entity` or `DELETE` returns 401/403.
+- AC4a: After import, D1 holds 14,290 payphone entities and 14,288 phone entities. Searching `889814684`, `08 8981 4684` or `+61889814684` all find cabinet `08898157X2`. Searching `0800` lists Darwin City payphones.
+- AC4b: Numbers `0428 850 401` and `0483 224 882` each show two linked payphones.
 - AC5: A search that matches 500 entities returns 50 results without error.
 - AC6: Deployed and usable from a phone browser; p95 search < 300 ms at 10k entities.
 
 ### Phase 2 — Real search and an interactive graph (≈ 1 week)
 - FTS5 trigram index (`entities_fts`) with triggers that keep it in sync. Ranked substring search across all types.
 - `GET /api/graph/:id?depth=1..3` using a recursive CTE with a node cap (e.g. 300).
+- **Map view** (Leaflet + OpenStreetMap tiles) for payphones by lat/long, with clustering for 14k points, "near me" and filters by state, TTY, and Remote Indigenous Community.
+- Quarterly register refresh: re-import a new spreadsheet as a diff (added/removed/changed cabinets), keeping history.
 - **Cytoscape.js graph view**: tap to expand, color by type, filter by relation, focus/hide nodes.
 - More entity types: `username`, `address` (Australian format: street, suburb, state, postcode), `domain`, `organization` (optional ABN/ACN), `note`. Free-form `tags`.
 - Provenance: every entity and link carries `source` + `observed_at`, shown in the UI ("where did I learn this?").
@@ -163,39 +187,79 @@ The blueprint is a solid starting point. I found **8 issues** to fix in Phase 1,
 
 ---
 
+## 6A. Payphone register import (Phase 1)
+
+**Source file:** `payphone_register.xlsx`, sheet `payphone_register 2024-25 Q1`, 14,290 rows × 19 columns. One row per payphone cabinet.
+
+**Data profile (checked against the file)**
+
+| Column | Notes |
+|---|---|
+| `cab_id` | Unique per row (e.g. `08898157X2`). Natural key for the payphone |
+| `Telephone_Number` | 9-digit integer; **the leading 0 was lost in Excel**. 14,288 unique: 2 numbers (`0428 850 401`, `0483 224 882`) are shared by two cabinets each. About 5,700 are `04` mobile-range numbers and match the wireless (`…W`) product codes |
+| `SUB_ADDR_TYP_CDE`, `SUB_ADDR_NR`, `ADD_ADDR_INFO` | Sparse sub-address and free-text location (e.g. `O/S POST OFFICE`) |
+| `STREET_NR`, `STREET_NME`, `STREET_TYP_CDE` | `STREET_NR = 0` (1,057 rows) means no number |
+| `LOCALITY_NAME`, `STATE`, `ABS_AREA` | 8 states/territories: NSW 4,220 · QLD 3,405 · VIC 2,766 · WA 1,517 · SA 1,267 · NT 579 · TAS 445 · ACT 91 |
+| `POST_CDE` | Integer; **597 NT postcodes lost their leading 0** (`800` → `0800`) |
+| `SITE_LAT`, `SITE_LONGIT` | Always present |
+| `Indigineous Sites` | `RIC` (Remote Indigenous Community) on 558 rows, else blank |
+| `payphones_at_site` | 1–4 |
+| `NEAREST_PAYPHONE` | Text `"<cab_id> <distance> km"` (up to 190 km). 91 point to cabinets not in the file |
+| `DRV_PRIME_PROD_CDE` | `MPP1`/`MPP2`/`MPP4`, with a `W` suffix for wireless |
+| `tty` | `TTY` on 116 rows |
+
+Header names have stray spaces; trim them.
+
+**Mapping into the entity graph**
+
+| Creates | From | Detail |
+|---|---|---|
+| `payphone` entity | each row | `value` = `cab_id`; `search_text` = cab_id + formatted address + locality + state + postcode + `ADD_ADDR_INFO`; `metadata` = all site fields as JSON (`lat`, `lng`, `state`, `postcode`, `locality`, `abs_area`, `address`, `payphones_at_site`, `product_code`, `wireless`, `tty`, `remote_indigenous_community`) |
+| `phone` entity | `Telephone_Number` | `"0" + digits` → libphonenumber AU → `value_normalized` `+61889814684`, `value` `08 8981 4684`. Deduplicated, so the 2 shared numbers become one entity each |
+| `has_number` connection | payphone → phone | `source` = `Telstra payphone register 2024-25 Q1` |
+| `nearest_payphone` connection | payphone → payphone | `metadata` = `{"distance_km": 0.14}`; skipped when the target cabinet isn't in the file |
+
+Formatted address = `[sub-address] [street no. unless 0] STREET NAME TYPE, LOCALITY STATE POSTCODE(4-digit)`, displayed in title case.
+
+**How to import:** a one-off script (Python/openpyxl or Node/SheetJS) turns the spreadsheet into batched SQL `INSERT … ON CONFLICT DO NOTHING` files (about 500 rows per statement batch), then `wrangler d1 execute osint-db --remote --file=…` runs each file. Run against a local or preview D1 first to check counts against AC4a. The script is idempotent, so re-running it doesn't duplicate rows, and it can later be reused for the quarterly refresh.
+
 ## 7. Architecture
 
 ```
- Phone / Browser ──► Cloudflare Access (login) ──► Worker "name-search-host"
+ Anyone with link ──► payphones.<yourdomain> ──► Worker "name-search-host"   (writes: Cloudflare Access login first)
                                                     ├─ Static assets: public/index.html (Tailwind, Cytoscape in P2)
                                                     ├─ Hono API /api/*  ──► D1 "osint-db" (entities, connections, FTS5 in P2)
                                                     ├─ Cron + Queues (P3: dedupe, enrichment)
                                                     └─ McpAgent /mcp (P4) ──► same D1
 ```
-- Single Worker, single D1 database. No servers to manage.
-- Cost at personal scale: **$0** on the Workers Free plan + D1 free tier + Access free tier (≤ 50 users).
+- Single Worker, single D1 database, on your custom domain. No servers to manage.
+- Cloudflare Access protects only the write paths; read paths are public behind a WAF rate limit.
+- Cost: **$0** on the free tiers for browsing traffic. The one-off import may need Workers Paid ($5/month) or a staged import (§11).
 
 ## 8. Data model (Phase 1)
 
 ```sql
 CREATE TABLE entities (
   id               TEXT PRIMARY KEY,
-  type             TEXT NOT NULL CHECK (type IN ('name','phone','email')),
+  type             TEXT NOT NULL CHECK (type IN ('name','phone','email','payphone')),
   value            TEXT NOT NULL,           -- as entered / display form
   value_normalized TEXT NOT NULL,           -- E.164, lowercased email, casefolded name
-  metadata         TEXT,                    -- JSON (notes, country, etc.)
+  search_text      TEXT,                    -- lowercased value + address/suburb/postcode, used by search
+  metadata         TEXT,                    -- JSON (notes, country, payphone site details, etc.)
   source           TEXT,                    -- where this came from
   created_at       TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at       TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   UNIQUE (type, value_normalized)
 );
 CREATE INDEX idx_entities_norm ON entities(value_normalized);
+CREATE INDEX idx_entities_type ON entities(type);
 
 CREATE TABLE connections (
   id            TEXT PRIMARY KEY,
   source_id     TEXT NOT NULL REFERENCES entities(id) ON DELETE CASCADE,
   target_id     TEXT NOT NULL REFERENCES entities(id) ON DELETE CASCADE,
   relation_type TEXT NOT NULL DEFAULT 'connected_to',
+  metadata      TEXT,                     -- JSON, e.g. {"distance_km": 0.14}
   source        TEXT,
   created_at    TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   UNIQUE (source_id, target_id, relation_type),
@@ -208,7 +272,10 @@ CREATE INDEX idx_conn_target ON connections(target_id);
 ## 9. Privacy, legal, and safety requirements
 
 This app stores personal data about third parties, so these are **requirements, not nice-to-haves**:
-- **R1 Private by default:** Cloudflare Access on every route (UI, API, MCP). No public endpoints.
+- **R1 Public read, protected write:** read routes are public by your decision (2A #2). Writes, import, admin, and the MCP server (Phase 4) require Cloudflare Access.
+- **R1a Public instance holds public data only:** the payphone register is public infrastructure data, not personal information. Don't add names, personal emails, or private numbers to the public instance. If you later want to record people, add a per-record `visibility` (public/private) field with private records hidden from anonymous requests (Phase 2), or run a second, fully private instance.
+- **R1b Abuse protection:** WAF rate limit on `/api/*`, results capped at 50 per request, no bulk-export endpoint for anonymous users.
+- **R1c Dataset licence and attribution:** show "Source: Telstra payphone register 2024-25 Q1" in the footer. The data.gov.au "Telstra Payphones" listing shows the licence as *Not specified*, so confirm the terms of your copy before publishing it on a public site.
 - **R2 Lawful sourcing:** data is entered by you or imported from sources you have the right to use. No automated scraping of people-search sites, social networks, or breach dumps (ToS violations and legal exposure).
 - **R3 Australian Privacy Act 1988 / Australian Privacy Principles (APPs):** follow the APPs even if a small-business exemption might apply: collect only what you need (APP 3), keep it secure (APP 11), keep it accurate (APP 10). If the data is ever breached, the Notifiable Data Breaches scheme may apply.
 - **R3a Not for eligibility decisions:** don't use the tool for employment, tenancy, credit, or insurance screening (credit reporting falls under Part IIIA of the Privacy Act).
@@ -232,18 +299,23 @@ This app stores personal data about third parties, so these are **requirements, 
 | D1 limits (bound params, row/response size) | Result caps, `json_each`, pagination |
 | Scope creep toward a scraping/OSINT collector | Non-goal; §9 R2; import-only path |
 | Location hint isn't a residency guarantee | Acceptable for personal use; revisit if storing data for clients |
+| D1 free plan allows 100,000 rows written per day, and index updates count as extra rows. The import writes about 57k rows plus their index entries | Use Workers Paid ($5/month), or split the import across 2–3 days. Measure with a local import first |
+| 91 "nearest payphone" references point to cabinets not in this file | Skip the link and keep the raw text in metadata |
+| Leading zeros lost in Excel (phone numbers and NT postcodes stored as numbers) | Import pads them back (§6A) |
 | Data loss | D1 Time Travel (point-in-time restore) + periodic JSON export |
 
 ## 12. Open questions for you
-1. **Users:** just you, or a few teammates (Access allow-list)?
-2. **Domain:** a `*.workers.dev` URL, or a custom domain you own (Access works best on a custom domain/zone)?
-3. **Existing data:** do you have a CSV/contacts file to import? If so, pull CSV import into Phase 1.
-4. **Graph view:** OK to wait until Phase 2, or do you want a basic graph in the quick win?
-5. **Relation types:** is the FtM-style list in Phase 2 good, or do you have your own vocabulary?
+1. **Domain name:** which domain and subdomain (e.g. `payphones.example.com.au`)? Is the domain already on Cloudflare DNS?
+2. **Edit access:** only you, or are there other emails to allow-list for writes?
+3. **Licence:** do you know the terms your copy of the register was released under?
+4. **D1 plan:** OK to go Workers Paid ($5/month) so the import fits in one run, or should it be staged over a few days on the free plan?
+5. **Graph view vs map view:** for payphones a map is probably more useful than a link graph. Bring the map into Phase 1, or keep both in Phase 2?
+6. **Relation types:** is the FtM-style list in Phase 2 good, or do you have your own vocabulary?
 
 ---
 
 ### Sources
+- Telstra Payphones dataset listing (licence "Not specified"): https://www.data.gov.au/data/dataset/telstra-payphones
 - Flowsint: https://github.com/reconurge/flowsint · overview: https://pasqualepillitteri.it/en/news/7009/flowsint-open-source-osint-graph-tool
 - Maltego alternatives survey: https://maxintel.org/maltego-alternatives-2026.html · https://www.alternativeto.net/software/maltego/
 - Cloudflare D1 (FTS support): https://www.cloudflare.com/en-ca/developer-platform/d1/ · D1 FTS5 notes: https://zenn.dev/cybozu_frontend/articles/cloudflare-d1-fts · https://github.com/neverinfamous/d1-manager/wiki/FTS5-API-Reference
