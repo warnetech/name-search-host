@@ -100,10 +100,10 @@ Public (no auth):
 - `GET /api/entity/:id` returns the entity, its connections (both directions) and neighbours.
 - `GET /api/me` returns `{ canWrite: boolean }` (true only with a valid Access JWT).
 
-Protected (valid Cloudflare Access JWT required; otherwise 401):
-- `POST /api/entity` `{type, value, metadata?, source?, linksTo?: [{targetId, relationType?}]}`. Upsert on `(type, value_normalized)`: return the existing id with `created:false` instead of duplicating. Verify the `linksTo` targets exist. Run all inserts in **one `db.batch()`**.
-- `POST /api/connection` `{sourceId, targetId, relationType, metadata?}`
-- `DELETE /api/entity/:id`, `DELETE /api/connection/:id`
+Protected, all under `/api/admin/*` (valid Cloudflare Access JWT required; otherwise 401):
+- `POST /api/admin/entity` `{type, value, metadata?, source?, linksTo?: [{targetId, relationType?}]}`. Upsert on `(type, value_normalized)`: return the existing id with `created:false` instead of duplicating. Verify the `linksTo` targets exist. Run all inserts in **one `db.batch()`**.
+- `POST /api/admin/connection` `{sourceId, targetId, relationType, metadata?}`
+- `DELETE /api/admin/entity/:id`, `DELETE /api/admin/connection/:id`
 
 `src/auth.ts`: verify the `Cf-Access-Jwt-Assertion` header (RS256) against `${ACCESS_TEAM_DOMAIN}/cdn-cgi/access/certs`, checking `aud === ACCESS_AUD`, `exp`, and `iss`. Use WebCrypto or `jose`. Cache the JWKS in memory. Never trust the email header alone.
 
@@ -114,7 +114,7 @@ Errors are JSON `{error}` with the right status. Don't leak SQL errors.
 - Search bar (submit on Enter); state is kept in the URL (`?q=`) so links are shareable.
 - **Payphone card:** cab_id; number in national format with a `tel:` link; title-cased address; state and postcode; badges for **TTY**, **Remote Indigenous Community**, **Wireless**; "Open in Maps" link (`https://www.google.com/maps?q=<lat>,<lng>`); nearest payphone with distance (clickable); other payphones sharing the number.
 - Generic entity cards for name/phone/email; links shown as `A —relation→ B`. Tapping any entity pivots to `/api/entity/:id`.
-- "Add entity / link" form **only appears when `/api/me` says `canWrite`**. Link targets are picked from search results.
+- "Add entity / link" form lives at `/admin` (same single page, shown when the path is `/admin` **and** `/api/me` says `canWrite`). Link targets are picked from search results.
 - **XSS-safe:** build the DOM with `createElement`/`textContent`; no `innerHTML` with data.
 - Footer: "Source: Telstra payphone register 2024-25 Q1".
 
@@ -140,7 +140,7 @@ Apply: `npx wrangler d1 execute osint-db --local --file=build/import_001.sql` (t
 ## 8. Tests (vitest, Workers pool, local D1) — all must pass
 1. `0412 345 678` and `+61 412-345-678` produce **one** phone entity, `+61412345678`.
 2. A name value `<script>alert(1)</script>` is stored and returned as plain text (UI uses textContent; add a DOM/string test where feasible).
-3. Unauthenticated `GET /api/search?q=x` → 200; unauthenticated `POST /api/entity` and `DELETE` → 401.
+3. Unauthenticated `GET /api/search?q=x` → 200; unauthenticated `POST /api/admin/entity` and `DELETE /api/admin/...` → 401.
 4. A search matching 500 seeded entities returns ≤ 50 results without error.
 5. `linksTo` with a non-existent target → 400 and **nothing** written (atomic).
 6. Normaliser unit tests: payphone number padding, postcode padding, nearest-payphone parsing, address formatting.
@@ -158,7 +158,7 @@ After a **local full import**, check and report:
 4. Import: `python3 scripts/import_payphones.py data/payphone_register.xlsx` then the `execute --file` loop (local first, then remote; staged or paid)
 5. Dev: note that local `wrangler dev` may not run on Android/Termux (no `workerd` build). Use `npx wrangler dev --remote`.
 6. `npx wrangler deploy`; custom domain `<DOMAIN>` (the domain's zone must be on Cloudflare)
-7. **Cloudflare Access (Zero Trust):** create a self-hosted app for `<DOMAIN>` scoped to the write paths, with policy "Allow emails = `<OWNER_EMAIL>`". Copy the team domain and AUD into `[vars]`. Note: `POST /api/*` and `DELETE /api/*` can't be split from public `GET` by path, so either (a) put the write UI and API under `/admin/*` and `/api/admin/*` and protect those paths, **or** (b) rely on the Worker's JWT check with a bypass/"everyone" policy on `/api/*`. **Use (a): move write routes to `/api/admin/*` and the add form to `/admin`.**
+7. **Cloudflare Access (Zero Trust):** create a self-hosted app for `<DOMAIN>` scoped to the write paths, with policy "Allow emails = `<OWNER_EMAIL>`". Copy the team domain and AUD into `[vars]`. Note: `POST /api/*` and `DELETE /api/*` can't be split from public `GET` by path, so either (a) put the write UI and API under `/admin/*` and `/api/admin/*` and protect those paths, **or** (b) rely on the Worker's JWT check with a bypass/"everyone" policy on `/api/*`. **Use (a): protect `/admin*` and `/api/admin/*` with Access. The Worker still verifies the JWT on every admin route.**
 8. **WAF rate limit** rule on `/api/*` (e.g. 60 requests/min per IP).
 
 ## 10. Definition of done
