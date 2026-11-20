@@ -1,0 +1,510 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>warnetech-name-search</title>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background: #f5f5f5;
+      color: #333;
+      line-height: 1.6;
+    }
+
+    .container {
+      max-width: 1200px;
+      margin: 0 auto;
+      padding: 20px;
+    }
+
+    header {
+      background: white;
+      border-bottom: 1px solid #ddd;
+      padding: 20px 0;
+      margin-bottom: 30px;
+    }
+
+    h1 {
+      font-size: 24px;
+      font-weight: 600;
+    }
+
+    .section {
+      background: white;
+      border: 1px solid #ddd;
+      border-radius: 8px;
+      padding: 20px;
+      margin-bottom: 20px;
+    }
+
+    h2 {
+      font-size: 18px;
+      font-weight: 600;
+      margin-bottom: 15px;
+      border-bottom: 2px solid #007bff;
+      padding-bottom: 10px;
+    }
+
+    .form-group {
+      margin-bottom: 15px;
+    }
+
+    label {
+      display: block;
+      font-weight: 500;
+      margin-bottom: 5px;
+      font-size: 14px;
+    }
+
+    input, select, textarea {
+      width: 100%;
+      padding: 10px;
+      border: 1px solid #ccc;
+      border-radius: 4px;
+      font-size: 14px;
+      font-family: inherit;
+    }
+
+    input:focus, select:focus, textarea:focus {
+      outline: none;
+      border-color: #007bff;
+      box-shadow: 0 0 0 2px rgba(0, 123, 255, 0.1);
+    }
+
+    button {
+      background: #007bff;
+      color: white;
+      border: none;
+      padding: 10px 20px;
+      border-radius: 4px;
+      cursor: pointer;
+      font-size: 14px;
+      font-weight: 500;
+    }
+
+    button:hover {
+      background: #0056b3;
+    }
+
+    button:disabled {
+      background: #ccc;
+      cursor: not-allowed;
+    }
+
+    .search-controls {
+      display: grid;
+      grid-template-columns: 1fr 100px 100px;
+      gap: 10px;
+      align-items: flex-end;
+    }
+
+    .results-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 20px;
+      margin-top: 20px;
+    }
+
+    .result-card {
+      background: #f9f9f9;
+      border: 1px solid #e0e0e0;
+      border-radius: 6px;
+      padding: 15px;
+      max-height: 400px;
+      overflow-y: auto;
+    }
+
+    .result-card h3 {
+      font-size: 16px;
+      font-weight: 600;
+      margin-bottom: 10px;
+      color: #007bff;
+    }
+
+    .entity-row {
+      background: white;
+      border: 1px solid #e0e0e0;
+      padding: 10px;
+      margin-bottom: 8px;
+      border-radius: 4px;
+      font-size: 13px;
+    }
+
+    .entity-row strong {
+      color: #333;
+    }
+
+    .entity-value {
+      color: #666;
+      font-family: 'Courier New', monospace;
+      word-break: break-all;
+    }
+
+    .connection-row {
+      background: white;
+      border: 1px solid #e0e0e0;
+      padding: 10px;
+      margin-bottom: 8px;
+      border-radius: 4px;
+      font-size: 12px;
+    }
+
+    .connection-row .relation {
+      color: #0056b3;
+      font-weight: 500;
+    }
+
+    .message {
+      padding: 12px;
+      border-radius: 4px;
+      margin-bottom: 15px;
+      font-size: 14px;
+    }
+
+    .message.error {
+      background: #f8d7da;
+      border: 1px solid #f5c6cb;
+      color: #721c24;
+    }
+
+    .message.success {
+      background: #d4edda;
+      border: 1px solid #c3e6cb;
+      color: #155724;
+    }
+
+    .loading {
+      color: #666;
+      font-style: italic;
+    }
+
+    .empty {
+      color: #999;
+      text-align: center;
+      padding: 20px;
+    }
+
+    .form-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 15px;
+    }
+
+    @media (max-width: 768px) {
+      .search-controls {
+        grid-template-columns: 1fr;
+      }
+
+      .results-grid {
+        grid-template-columns: 1fr;
+      }
+
+      .form-row {
+        grid-template-columns: 1fr;
+      }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="container">
+      <h1>warnetech-name-search</h1>
+      <p style="color: #666; margin-top: 5px;">Entity Graph Search & Traversal</p>
+    </div>
+  </header>
+
+  <div class="container">
+    <!-- Search Section -->
+    <div class="section">
+      <h2>Search Entities</h2>
+      <div id="searchMessage"></div>
+      <div class="search-controls">
+        <input
+          type="text"
+          id="searchQuery"
+          placeholder="Search by name, phone, email, alias, domain, or handle..."
+          autocomplete="off"
+        />
+        <select id="searchDepth">
+          <option value="1">Depth 1</option>
+          <option value="2">Depth 2</option>
+        </select>
+        <button onclick="performSearch()">Search</button>
+      </div>
+
+      <div class="results-grid" id="resultsContainer" style="display: none;">
+        <div class="result-card">
+          <h3>Matched Entities</h3>
+          <div id="matchesResult" class="empty">No results</div>
+        </div>
+        <div class="result-card">
+          <h3>Connected Graph</h3>
+          <div id="graphResult">
+            <div id="nodesResult" class="empty">No nodes</div>
+            <div id="connectionsResult" class="empty" style="margin-top: 15px;">No connections</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Add Entity Section -->
+    <div class="section">
+      <h2>Add Entity</h2>
+      <div id="entityMessage"></div>
+      <div class="form-row">
+        <div class="form-group">
+          <label for="entityType">Type</label>
+          <select id="entityType">
+            <option value="name">Name</option>
+            <option value="phone">Phone</option>
+            <option value="email">Email</option>
+            <option value="alias">Alias</option>
+            <option value="domain">Domain</option>
+            <option value="handle">Handle</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label for="entityValue">Value</label>
+          <input type="text" id="entityValue" placeholder="e.g., John Doe, +1-555-0123, john@example.com" />
+        </div>
+      </div>
+      <div class="form-group">
+        <label for="entityNotes">Notes (optional)</label>
+        <textarea id="entityNotes" placeholder="Additional notes..." rows="2"></textarea>
+      </div>
+      <button onclick="addEntity()">Add Entity</button>
+    </div>
+
+    <!-- Add Link Section -->
+    <div class="section">
+      <h2>Add Link (Connection)</h2>
+      <div id="linkMessage"></div>
+
+      <h3 style="font-size: 14px; font-weight: 600; margin: 15px 0 10px 0;">Source Entity</h3>
+      <div class="form-row">
+        <div class="form-group">
+          <label for="sourceType">Type</label>
+          <select id="sourceType">
+            <option value="name">Name</option>
+            <option value="phone">Phone</option>
+            <option value="email">Email</option>
+            <option value="alias">Alias</option>
+            <option value="domain">Domain</option>
+            <option value="handle">Handle</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label for="sourceValue">Value</label>
+          <input type="text" id="sourceValue" placeholder="Source entity value" />
+        </div>
+      </div>
+      <div class="form-group">
+        <label for="sourceNotes">Notes (optional)</label>
+        <input type="text" id="sourceNotes" placeholder="Source notes..." />
+      </div>
+
+      <h3 style="font-size: 14px; font-weight: 600; margin: 15px 0 10px 0;">Target Entity</h3>
+      <div class="form-row">
+        <div class="form-group">
+          <label for="targetType">Type</label>
+          <select id="targetType">
+            <option value="name">Name</option>
+            <option value="phone">Phone</option>
+            <option value="email">Email</option>
+            <option value="alias">Alias</option>
+            <option value="domain">Domain</option>
+            <option value="handle">Handle</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label for="targetValue">Value</label>
+          <input type="text" id="targetValue" placeholder="Target entity value" />
+        </div>
+      </div>
+      <div class="form-group">
+        <label for="targetNotes">Notes (optional)</label>
+        <input type="text" id="targetNotes" placeholder="Target notes..." />
+      </div>
+
+      <div class="form-row">
+        <div class="form-group">
+          <label for="linkRelation">Relation</label>
+          <input type="text" id="linkRelation" value="associated_with" />
+        </div>
+        <div class="form-group">
+          <label for="linkConfidence">Confidence (1-100)</label>
+          <input type="number" id="linkConfidence" min="1" max="100" value="100" />
+        </div>
+      </div>
+      <button onclick="addLink()">Add Link</button>
+    </div>
+  </div>
+
+  <script>
+    async function performSearch() {
+      const query = document.getElementById('searchQuery').value.trim();
+      const depth = document.getElementById('searchDepth').value;
+      const msgEl = document.getElementById('searchMessage');
+
+      if (!query) {
+        msgEl.innerHTML = '<div class="message error">Query cannot be empty</div>';
+        return;
+      }
+
+      msgEl.innerHTML = '<div class="message loading">Searching...</div>';
+      document.getElementById('resultsContainer').style.display = 'none';
+
+      try {
+        const res = await fetch(`/api/search?q=${encodeURIComponent(query)}&depth=${depth}`);
+        if (!res.ok) {
+          msgEl.innerHTML = `<div class="message error">Search failed: ${res.status}</div>`;
+          return;
+        }
+
+        const data = await res.json();
+        msgEl.innerHTML = '';
+        displayResults(data);
+      } catch (err) {
+        msgEl.innerHTML = `<div class="message error">Error: ${err.message}</div>`;
+      }
+    }
+
+    function displayResults(data) {
+      const container = document.getElementById('resultsContainer');
+
+      // Display matches
+      const matchesDiv = document.getElementById('matchesResult');
+      if (data.matches.length === 0) {
+        matchesDiv.innerHTML = '<div class="empty">No matches found</div>';
+      } else {
+        matchesDiv.innerHTML = data.matches.map(e => `
+          <div class="entity-row">
+            <strong>${e.type}:</strong> <span class="entity-value">${e.value}</span>
+            ${e.notes ? `<br><em>${e.notes}</em>` : ''}
+          </div>
+        `).join('');
+      }
+
+      // Display nodes
+      const nodesDiv = document.getElementById('nodesResult');
+      if (data.nodes.length === 0) {
+        nodesDiv.innerHTML = '<div class="empty">No connected nodes</div>';
+      } else {
+        nodesDiv.innerHTML = '<strong>Nodes:</strong>' + data.nodes.map(e => `
+          <div class="entity-row">
+            <strong>${e.type}:</strong> <span class="entity-value">${e.value}</span>
+          </div>
+        `).join('');
+      }
+
+      // Display connections
+      const connsDiv = document.getElementById('connectionsResult');
+      if (data.edges.length === 0) {
+        connsDiv.innerHTML = '<div class="empty">No connections</div>';
+      } else {
+        connsDiv.innerHTML = '<strong>Connections:</strong>' + data.edges.map(c => `
+          <div class="connection-row">
+            <span class="relation">${c.relation}</span> (${c.confidence}%)
+          </div>
+        `).join('');
+      }
+
+      container.style.display = 'grid';
+    }
+
+    async function addEntity() {
+      const type = document.getElementById('entityType').value;
+      const value = document.getElementById('entityValue').value.trim();
+      const notes = document.getElementById('entityNotes').value.trim();
+      const msgEl = document.getElementById('entityMessage');
+
+      if (!value) {
+        msgEl.innerHTML = '<div class="message error">Value cannot be empty</div>';
+        return;
+      }
+
+      msgEl.innerHTML = '<div class="message loading">Adding entity...</div>';
+
+      try {
+        const res = await fetch('/api/entities', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ type, value, notes: notes || null })
+        });
+
+        if (!res.ok) {
+          const err = await res.json();
+          msgEl.innerHTML = `<div class="message error">Error: ${err.error || res.status}</div>`;
+          return;
+        }
+
+        const entity = await res.json();
+        msgEl.innerHTML = `<div class="message success">Entity added: <strong>${entity.type}</strong> = ${entity.value}</div>`;
+        document.getElementById('entityValue').value = '';
+        document.getElementById('entityNotes').value = '';
+      } catch (err) {
+        msgEl.innerHTML = `<div class="message error">Error: ${err.message}</div>`;
+      }
+    }
+
+    async function addLink() {
+      const source = {
+        type: document.getElementById('sourceType').value,
+        value: document.getElementById('sourceValue').value.trim(),
+        notes: document.getElementById('sourceNotes').value.trim() || null
+      };
+      const target = {
+        type: document.getElementById('targetType').value,
+        value: document.getElementById('targetValue').value.trim(),
+        notes: document.getElementById('targetNotes').value.trim() || null
+      };
+      const relation = document.getElementById('linkRelation').value.trim() || 'associated_with';
+      const confidence = parseInt(document.getElementById('linkConfidence').value) || 100;
+      const msgEl = document.getElementById('linkMessage');
+
+      if (!source.value || !target.value) {
+        msgEl.innerHTML = '<div class="message error">Source and target values cannot be empty</div>';
+        return;
+      }
+
+      msgEl.innerHTML = '<div class="message loading">Adding link...</div>';
+
+      try {
+        const res = await fetch('/api/links', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ source, target, relation, confidence })
+        });
+
+        if (!res.ok) {
+          const err = await res.json();
+          msgEl.innerHTML = `<div class="message error">Error: ${err.error || res.status}</div>`;
+          return;
+        }
+
+        const result = await res.json();
+        msgEl.innerHTML = `<div class="message success">Link added with confidence ${confidence}%</div>`;
+        document.getElementById('sourceValue').value = '';
+        document.getElementById('sourceNotes').value = '';
+        document.getElementById('targetValue').value = '';
+        document.getElementById('targetNotes').value = '';
+        document.getElementById('linkConfidence').value = '100';
+      } catch (err) {
+        msgEl.innerHTML = `<div class="message error">Error: ${err.message}</div>`;
+      }
+    }
+
+    // Allow Enter key in search
+    document.getElementById('searchQuery').addEventListener('keypress', (e) => {
+      if (e.key === 'Enter') performSearch();
+    });
+  </script>
+</body>
+</html>
