@@ -1,0 +1,8 @@
+node_modules/
+.wrangler/
+.clawness/
+dist/
+build/
+*.log
+.env
+.env.local
