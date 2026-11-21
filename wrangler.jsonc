@@ -8,8 +8,8 @@
   "d1_databases": [
     {
       "binding": "DB",
-      "database_name": "warnetech-name-search-db",
-      "database_id": "local-dev-db"
+      "database_name": "warnetech-osint",
+      "database_id": ""
     }
   ],
   "assets": {
